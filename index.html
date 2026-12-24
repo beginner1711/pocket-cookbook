@@ -211,6 +211,37 @@
       display: flex;
     }
 
+    .quick-tags {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding: 8px 0 0;
+      scrollbar-width: none;
+    }
+
+    .quick-tags::-webkit-scrollbar {
+      display: none;
+    }
+
+    .quick-tag {
+      flex: 0 0 auto;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--bg-soft);
+      color: var(--text-sub);
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .quick-tag:active {
+      transform: scale(0.95);
+    }
+
+    .hero-section.hidden {
+      display: none;
+    }
+
     /* 随机抽菜主卡片 */
     .hero-section {
       padding: 14px 16px 6px;
@@ -1071,9 +1102,19 @@
         />
         <button id="search-clear" class="search-clear" type="button" aria-label="清空搜索">✕</button>
       </div>
+      <div class="quick-tags" id="quick-tags">
+        <button class="quick-tag" data-q="土豆" type="button">🥔 土豆</button>
+        <button class="quick-tag" data-q="鸡蛋" type="button">🥚 鸡蛋</button>
+        <button class="quick-tag" data-q="番茄" type="button">🍅 番茄</button>
+        <button class="quick-tag" data-q="鸡" type="button">🍗 鸡肉</button>
+        <button class="quick-tag" data-q="牛肉" type="button">🥩 牛肉</button>
+        <button class="quick-tag" data-q="虾" type="button">🦐 虾</button>
+        <button class="quick-tag" data-q="豆腐" type="button">🧈 豆腐</button>
+        <button class="quick-tag" data-q="排骨" type="button">🍖 排骨</button>
+      </div>
     </header>
 
-    <section class="hero-section">
+    <section class="hero-section" id="hero-section">
       <div class="gacha-card" id="gacha-card">
         <div class="gacha-top">
           <span>✨ 纠结吃什么？让命运帮你选</span>
@@ -1315,21 +1356,60 @@
         return html;
       }
 
-      function getFilteredRecipes() {
-        const terms = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-        return RECIPES.filter((r) => {
-          if (state.onlyFav && !state.favs.has(r.id)) return false;
-          if (state.cat !== 'all' && r.cat !== state.cat) return false;
-          if (state.diff === 'easy' && r.diff > 2) return false;
-          if (state.diff === 'mid' && r.diff !== 3) return false;
-          if (state.diff === 'hard' && r.diff < 4) return false;
-          if (terms.length) {
-            for (const t of terms) {
-              if (!r.kw.includes(t)) return false;
+      function scoreRecipe(r, terms) {
+        if (!terms.length) return 0;
+        const titleLow = r.title.toLowerCase();
+        const itemsLow = r.items.map((it) => it.toLowerCase());
+        const introLow = (r.intro || '').toLowerCase();
+        let score = 0;
+
+        for (const t of terms) {
+          let termScore = 0;
+          if (titleLow === t) {
+            termScore = 1000;
+          } else if (titleLow.startsWith(t)) {
+            termScore = 600;
+          } else if (titleLow.includes(t)) {
+            termScore = 400;
+          } else {
+            const idx = itemsLow.findIndex((it) => it.includes(t));
+            if (idx >= 0 && idx < 3) {
+              termScore = 150;
+            } else if (idx >= 3) {
+              termScore = 80;
+            } else if (introLow.includes(t)) {
+              termScore = 20;
             }
           }
-          return true;
-        });
+          if (termScore === 0) return -1;
+          score += termScore;
+        }
+        // 同分时优先展示有成品图的菜谱
+        if (r.imgs && r.imgs.length) score += 5;
+        return score;
+      }
+
+      function getFilteredRecipes() {
+        const terms = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const matched = [];
+        for (const r of RECIPES) {
+          if (state.onlyFav && !state.favs.has(r.id)) continue;
+          if (state.cat !== 'all' && r.cat !== state.cat) continue;
+          if (state.diff === 'easy' && r.diff > 2) continue;
+          if (state.diff === 'mid' && r.diff !== 3) continue;
+          if (state.diff === 'hard' && r.diff < 4) continue;
+          if (terms.length) {
+            const s = scoreRecipe(r, terms);
+            if (s < 0) continue;
+            matched.push({ r, s });
+          } else {
+            matched.push({ r, s: 0 });
+          }
+        }
+        if (terms.length) {
+          matched.sort((a, b) => b.s - a.s);
+        }
+        return matched.map((x) => x.r);
       }
 
       function renderCategories() {
@@ -1425,9 +1505,13 @@
 
       function renderList(resetPage) {
         if (resetPage) state.shown = state.pageSize;
+        const terms = state.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const isSearching = terms.length > 0;
+        $('hero-section').classList.toggle('hidden', isSearching);
+
         const list = getFilteredRecipes();
         updateGachaScope(list);
-        elCount.textContent = '共 ' + list.length + ' 道';
+        elCount.textContent = isSearching ? '找到 ' + list.length + ' 道相关菜谱' : '共 ' + list.length + ' 道';
 
         if (!list.length) {
           elList.innerHTML =
@@ -1441,7 +1525,19 @@
           .map((r) => {
             const cat = CAT_MAP[r.cat];
             const isFav = state.favs.has(r.id);
-            const ings = r.items.slice(0, 4);
+            // 搜索时把命中关键词的原料优先排在前面展示，让用户一眼看到匹配依据
+            let displayItems = r.items;
+            if (isSearching && r.items.length > 4) {
+              const hit = [];
+              const rest = [];
+              for (const it of r.items) {
+                const low = it.toLowerCase();
+                if (terms.some((t) => low.includes(t))) hit.push(it);
+                else rest.push(it);
+              }
+              displayItems = hit.concat(rest);
+            }
+            const ings = displayItems.slice(0, 4);
             const thumb = r.imgs && r.imgs.length ? r.imgs[0] : '';
             return (
               '<article class="recipe-card" data-id="' + r.id + '">' +
@@ -1608,13 +1704,29 @@
       });
 
       let searchTimer = null;
-      elSearch.addEventListener('input', () => {
+      let isComposing = false;
+      function applySearchNow() {
         elClear.classList.toggle('visible', elSearch.value.length > 0);
         clearTimeout(searchTimer);
         searchTimer = setTimeout(() => {
           state.query = elSearch.value;
           renderList(true);
         }, 120);
+      }
+      elSearch.addEventListener('compositionstart', () => { isComposing = true; });
+      elSearch.addEventListener('compositionend', () => { isComposing = false; applySearchNow(); });
+      elSearch.addEventListener('input', () => {
+        if (!isComposing) applySearchNow();
+      });
+
+      $('quick-tags').addEventListener('click', (e) => {
+        const tag = e.target.closest('.quick-tag');
+        if (!tag) return;
+        const q = tag.dataset.q;
+        elSearch.value = state.query === q ? '' : q;
+        elClear.classList.toggle('visible', elSearch.value.length > 0);
+        state.query = elSearch.value;
+        renderList(true);
       });
 
       elClear.addEventListener('click', () => {
