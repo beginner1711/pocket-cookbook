@@ -1,0 +1,9 @@
+{
+  "name": "今天吃什么 · 离线口袋菜谱",
+  "short_name": "口袋菜谱",
+  "description": "374 道中文家常菜谱，随机抽菜、按食材搜索、离线查看制作步骤",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#D95D39"
+}
